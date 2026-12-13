@@ -1124,6 +1124,9 @@ class DataGovernanceHubIngestionManager:
                 else:
                     logger.error(f"Failed to create Snowflake ingestion: {result.get('errors', 'Unknown error')}")
                     return False
+            elif self.data_replication_default_destination_type == "motherduck":
+                logger.info("DataHub has no MotherDuck ingestion source; warehouse metadata and lineage come from dbt ingestion. Skipping data warehouse ingestion.")
+                return True
             else:
                 logger.error(f"Unsupported data warehouse type: {self.data_replication_default_destination_type}")
                 return False
@@ -1133,6 +1136,9 @@ class DataGovernanceHubIngestionManager:
 
     def create_data_analysis_ingestion(self):
         """Create data analysis ingestion if it doesn't exist"""
+        if (self.bi_system or "").strip().lower() == "none":
+            logger.info("No BI tool is installed (data analysis platform 'none'). Skipping data analysis ingestion.")
+            return True
         try:
             ingestion_name = "DataAnalysis - Ingest"
             if self.check_existing_ingestion(ingestion_name):

@@ -45,7 +45,8 @@ class Settings(BaseSettings):
     keycloak_data_platform_group: str = "Data Platform Services/Data_Platform"
 
     # --- Platform DWH ---
-    platform_dwh: Literal["bigquery", "snowflake", "redshift", "fabric"] = "bigquery"
+    platform_dwh: Literal["bigquery", "snowflake", "redshift", "fabric", "motherduck"] = "bigquery"
+    cloud_provider: str = ""
 
     # --- BigQuery FinOps audit ---
     bq_audit_enabled: bool = False
@@ -87,6 +88,7 @@ class Settings(BaseSettings):
 
     # --- Data streaming (SeaTunnel) ---
     streaming_enabled: bool = False
+    analysis_enabled: bool = True
     data_streaming_url: Optional[str] = None
     seatunnel_internal_url: Optional[str] = None
     seatunnel_rest_user: Optional[str] = None
@@ -96,6 +98,7 @@ class Settings(BaseSettings):
     streaming_vault_prefix: str = "data-streaming/connections"
     streaming_sink_key_path: str = "/var/secrets/bigquery/key.json"
     streaming_default_dataset: str = "streaming"
+    motherduck_database: str = ""
 
     # --- Vault ---
     vault_base_url: Optional[str] = None

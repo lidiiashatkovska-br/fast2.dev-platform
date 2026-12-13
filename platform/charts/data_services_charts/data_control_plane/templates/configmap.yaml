@@ -50,6 +50,10 @@ data:
 
   # --- DWH ---
   PLATFORM_DWH: {{ .Values.dwh.type | quote }}
+  CLOUD_PROVIDER: {{ .Values.dwh.cloudProvider | default "" | quote }}
+  {{- if .Values.dwh.database }}
+  MOTHERDUCK_DATABASE: {{ .Values.dwh.database | quote }}
+  {{- end }}
   BQ_AUDIT_ENABLED: {{ .Values.bq.auditEnabled | quote }}
   BQ_AUDIT_WAREHOUSE_DATASET: {{ .Values.bq.auditWarehouseDataset | quote }}
   BQ_AUDIT_WAREHOUSE_PROJECT: {{ .Values.bq.auditWarehouseProject | quote }}
@@ -69,6 +73,7 @@ data:
   AIRBYTE_API_URL: {{ .Values.airbyteApiUrl | quote }}
   AIRBYTE_INTERNAL_API_URL: {{ .Values.airbyteInternalApiUrl | default "http://data-replication-airbyte-server-svc.data-replication.svc.cluster.local:8001" | quote }}
   STREAMING_ENABLED: {{ .Values.streaming.enabled | quote }}
+  ANALYSIS_ENABLED: {{ .Values.analysis.enabled | quote }}
   DATA_STREAMING_URL: {{ .Values.streaming.url | quote }}
   SEATUNNEL_INTERNAL_URL: {{ .Values.streaming.internalUrl | quote }}
   MCP_HUB_URL: {{ .Values.mcpHub.url | quote }}
@@ -95,8 +100,9 @@ data:
   MINIO_CONSOLE_URL: {{ .Values.iframeUrls.minioConsole | quote }}
   ARGO_WORKFLOWS_URL: {{ .Values.iframeUrls.argoWorkflows | quote }}
   GITLAB_BASE_URL: {{ .Values.iframeUrls.gitlab | quote }}
-  BIGQUERY_CONSOLE_URL: {{ .Values.iframeUrls.bigqueryConsole | default "https://console.cloud.google.com/bigquery" | quote }}
-  GCP_CONSOLE_URL: {{ .Values.iframeUrls.gcpConsole | default "https://console.cloud.google.com/welcome" | quote }}
+  BIGQUERY_CONSOLE_URL: {{ .Values.iframeUrls.bigqueryConsole | default "" | quote }}
+  GCP_CONSOLE_URL: {{ .Values.iframeUrls.gcpConsole | default "" | quote }}
+  WAREHOUSE_CONSOLE_URL: {{ .Values.iframeUrls.warehouseConsole | default "" | quote }}
 
   # --- MinIO (non-secret parts) ---
   MINIO_ENDPOINT: {{ .Values.minio.endpoint | quote }}

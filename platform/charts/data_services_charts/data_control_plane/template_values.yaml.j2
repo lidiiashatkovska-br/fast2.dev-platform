@@ -87,6 +87,8 @@ keycloak:
 
 dwh:
   type: "{{ dwh_type }}"
+  database: "{{ dwh_database }}"
+  cloudProvider: "{{ cloud_provider }}"
 
 bq:
   auditEnabled: "{% if bq_audit == 'true' %}true{% else %}false{% endif %}"
@@ -138,6 +140,10 @@ airbyteApiPassword: "RENDERED_FROM_VAULT"
 mcpHub:
   url: "https://data-mcp-hub.{{ base }}/mcp"
   internalUrl: "http://data-mcp-hub.data-mcp-hub.svc.cluster.local/mcp"
+  services: "{{ mcp_hub_services }}"
+
+analysis:
+  enabled: {{ analysis_enabled }}
 
 streaming:
   enabled: {{ streaming_enabled }}
@@ -153,17 +159,18 @@ iframeUrls:
   dataManipulation: "https://ide.{{ base }}"
   dataManipulationAdmin: "https://ide.{{ base }}/hub/admin"
   datahubFrontend: "https://datahub.{{ base }}"
-  bi: "https://bi.{{ base }}/login/Fast2.Dev-SSO?next="
+  bi: "{{ 'https://bi.' ~ base ~ '/login/Fast2.Dev-SSO?next=' if analysis_enabled == 'true' else '' }}"
   grafana: "https://monitoring.{{ base }}"
   minioConsole: "https://rustfs.{{ base }}/rustfs/admin/v3/oidc/authorize/default"
-  argoWorkflows: "https://workflows.{{ base }}/oauth2/redirect?redirect=https://workflows.{{ base }}/workflows"
+  argoWorkflows: "https://workflows.{{ base }}/oauth2/redirect?redirect=https://workflows.{{ base }}/workflows/data-cicd-workflows"
   gitlab: "{{ data_model_repo_url[:-4] if data_model_repo_url.endswith('.git') else data_model_repo_url }}"
-  bigqueryConsole: "https://console.cloud.google.com/bigquery?project={{ bq_project_id }}"
-  gcpConsole: "https://console.cloud.google.com/welcome?project={{ project_id }}"
+  bigqueryConsole: "{% if dwh_type == 'bigquery' %}https://console.cloud.google.com/bigquery?project={{ bq_project_id }}{% endif %}"
+  gcpConsole: "{% if cloud_provider == 'gcp' %}https://console.cloud.google.com/welcome?project={{ project_id }}{% endif %}"
+  warehouseConsole: "{% if dwh_type == 'motherduck' %}https://app.motherduck.com/{% elif dwh_type == 'snowflake' %}https://app.snowflake.com/{% endif %}"
 
 flags:
   enableDbtInit: "true"
-  enableStatsBqAudit: "{% if bq_audit == 'true' %}true{% else %}false{% endif %}"
+  enableStatsBqAudit: "{% if bq_audit == 'true' or dwh_type == 'motherduck' %}true{% else %}false{% endif %}"
   enableQuality: "true"
   enableCatalog: "true"
 

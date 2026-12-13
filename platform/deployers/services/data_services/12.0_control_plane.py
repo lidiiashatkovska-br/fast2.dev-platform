@@ -19,6 +19,8 @@ from typing import Any
 
 from jinja2 import Environment, FileSystemLoader
 
+from utils import readiness
+
 logger = logging.getLogger("control_plane_deployer")
 if not logger.handlers:
     logger.addHandler(logging.StreamHandler())
@@ -43,6 +45,7 @@ class ControlPlaneDeployer:
         bq_audit_warehouse_dataset: str | None = None,
         image_version: str | None = None,
         dwh_type: str = "bigquery",
+        dwh_database: str = "",
         bigquery_service_account_json: str | None = None,
         data_orchestrator_repo_url: str | None = None,
         data_model_repo_url: str | None = None,
@@ -63,6 +66,7 @@ class ControlPlaneDeployer:
         bq_region: str | None = None,
         finops: dict[str, Any] | None = None,
         streaming_enabled: bool = False,
+        analysis_enabled: bool = True,
         **_extra: Any,
     ):
         self.chart_version = chart_version
@@ -72,6 +76,7 @@ class ControlPlaneDeployer:
         self.namespace = namespace
         self.dry_run = dry_run
         self.dwh_type = dwh_type
+        self.dwh_database = dwh_database or ""
         self.bq_audit = bq_audit
         self.bq_audit_warehouse_project = bq_audit_warehouse_project
         self.bq_audit_warehouse_dataset = bq_audit_warehouse_dataset
@@ -93,6 +98,7 @@ class ControlPlaneDeployer:
         self.bq_project_id = bq_project_id or self.project_id
         self.bq_region = bq_region or ""
         self.streaming_enabled = bool(streaming_enabled)
+        self.analysis_enabled = bool(analysis_enabled)
 
         finops = dict(finops or {})
         self.finops_enabled = dwh_type == "bigquery" and bool(finops.get("finops_enabled"))
@@ -186,7 +192,11 @@ class ControlPlaneDeployer:
         # Image defaults come from the chart's own values.yaml (single source
         # of truth, bumped together with the chart) unless explicitly given.
         import yaml  # local import: only needed at render time
-        chart_image = (yaml.safe_load((self.chart_dir / "values.yaml").read_text()) or {}).get("image", {})
+        chart_values = yaml.safe_load((self.chart_dir / "values.yaml").read_text()) or {}
+        chart_image = chart_values.get("image", {})
+        hub_services = [s.strip() for s in ((chart_values.get("mcpHub") or {}).get("services") or "").split(",") if s.strip()]
+        if not self.analysis_enabled:
+            hub_services = [s for s in hub_services if s != "superset"]
         self.image_repository = chart_image.get("repository", "docker.io/m7xlab/fast2dev-control-plane")
         self.image_version = self._explicit_image_version or chart_image.get("tag") or self.chart_version
         logger.info("control-plane image %s:%s", self.image_repository, self.image_version)
@@ -204,9 +214,12 @@ class ControlPlaneDeployer:
             bq_audit_warehouse_project=self.bq_audit_warehouse_project or "",
             bq_audit_warehouse_dataset=self.bq_audit_warehouse_dataset or "",
             dwh_type=self.dwh_type,
+            dwh_database=self.dwh_database,
             bq_region=self.bq_region,
             finops=self.finops,
             streaming_enabled=str(self.streaming_enabled).lower(),
+            analysis_enabled=str(self.analysis_enabled).lower(),
+            mcp_hub_services=",".join(hub_services),
             warehouse_stats_archive=self._warehouse_stats_archive(),
             bigquery_service_account_json=self.bigquery_service_account_json,
             data_orchestrator_repo_url=self.data_orchestrator_repo_url,
@@ -281,6 +294,12 @@ class ControlPlaneDeployer:
         logger.info("started the first warehouse statistics run (%s)", first_job)
         return True
 
+    def _recover_stuck_rollout(self) -> bool:
+        """After a failed upgrade, replace a crash-looping pod still on the old revision, then retry once."""
+        if self.dry_run:
+            return False
+        return bool(readiness.replace_unready_old_revision_pods(self.namespace, self.kube_config, logger.info))
+
     # ------------------------------------------------------------------ entry
 
     def run(self) -> bool:
@@ -304,6 +323,8 @@ class ControlPlaneDeployer:
                 self.kube_config,
             ]
             result = self._run(cmd, capture_output=True, text=True)
+            if result.returncode != 0 and self._recover_stuck_rollout():
+                result = self._run(cmd, capture_output=True, text=True)
             if result.returncode != 0:
                 logger.error("helm install failed: %s", result.stderr)
                 return False

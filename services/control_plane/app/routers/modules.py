@@ -42,11 +42,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.db import get_db
 from app.models.modules import Module, ModuleOverride
 from app.security.keycloak import Principal, get_current_principal, require_admin
 from app.services.stats.cache import cached, invalidate_prefix
 from app.services.stats.finops_client import finops_available
+from app.services.stats.motherduck import motherduck_stats_available
 from app.services.streaming import streaming_available
 
 logger = logging.getLogger("control_plane.modules")
@@ -100,6 +102,17 @@ async def _load_overrides(db: AsyncSession) -> dict[str, dict[str, bool]]:
     return overrides
 
 
+def _platform_available(key: str) -> bool:
+    """False when the platform service behind a module is not installed."""
+    if key == "stats":
+        return finops_available() or motherduck_stats_available()
+    if key in {"streaming", "streaming-init"}:
+        return streaming_available()
+    if key == "analysis":
+        return settings.analysis_enabled
+    return True
+
+
 def _resolve_enabled(
     *,
     default_enabled: bool,
@@ -141,9 +154,7 @@ async def _effective_modules(
             mod_overrides=overrides.get(m.key, {}),
             user_groups=user_groups,
         )
-        if m.key == "stats" and not finops_available():
-            enabled = False
-        if m.key in {"streaming", "streaming-init"} and not streaming_available():
+        if not _platform_available(m.key):
             enabled = False
         out.append(_module_payload(m, enabled=enabled, override_active=override_active))
     return out

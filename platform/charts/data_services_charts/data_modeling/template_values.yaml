@@ -560,6 +560,8 @@ singleuser:
           name: data-modeling-repo-urls
           key: data_repo_url
 {%- endraw %}
+    DWH_TYPE: "{{ dwh_type }}"
+    CLOUD_PROVIDER: "{{ cloud_provider }}"
 {%- if superset_mcp_enabled %}
     SUPERSET_MCP_URL: "{{ superset_mcp_url }}"
     SUPERSET_MCP_TOKEN_URL: "https://login.{{ customer_root_domain }}/realms/{{ customer }}/protocol/openid-connect/token"
@@ -612,7 +614,7 @@ singleuser:
     tag: "{{ data_modeling_app_version }}"
     pullPolicy: IfNotPresent
     pullSecrets: []
-  startTimeout: 300
+  startTimeout: 900
 {%- if cloud_provider == "self-managed" %}
   cpu: {}
   memory: {}
@@ -666,7 +668,7 @@ singleuser:
               - 'PREFIX=/user/$JH_USER; if [ -n "$JH_SERVER" ]; then PREFIX=$PREFIX/$JH_SERVER; fi; mkdir -p /tmp/nginx; sed "s|__PREFIX__|$PREFIX|g" /etc/shim/code-server-shim.conf > /tmp/nginx.conf; exec nginx -c /tmp/nginx.conf -g "daemon off;"'
         init_containers:
           - name: chown-working-dir
-            image: busybox
+            image: busybox:1.38.0
             imagePullPolicy: IfNotPresent
             command: ['sh', '-c', '
               mkdir -p /home/coder/fast2dev_notebook/ &&
@@ -738,7 +740,7 @@ singleuser:
               - name: volume-{username}{servername}
                 mountPath: /home/coder
           - name: chown-working-dir-finalise
-            image: busybox
+            image: busybox:1.38.0
             imagePullPolicy: IfNotPresent
             command: ['sh', '-c', 'if [ -f "/home/coder/.ssh/id_ed25519" ]; then chown 1000:100 /home/coder/.ssh/id_ed25519 /home/coder/.ssh/id_ed25519.pub /home/coder/.ssh/known_hosts; fi']
             volumeMounts:
@@ -789,7 +791,7 @@ singleuser:
           MCP_GIT_PROVIDER: "{{ mcp_git_provider }}"
         init_containers:
           - name: chown-working-dir
-            image: busybox
+            image: busybox:1.38.0
             imagePullPolicy: IfNotPresent
             command: ['sh', '-c', '
               mkdir -p /home/jovyan/fast2dev_notebook &&
@@ -857,7 +859,7 @@ singleuser:
               - name: volume-{username}{servername}
                 mountPath: /home/jovyan
           - name: chown-working-dir-finalise
-            image: busybox
+            image: busybox:1.38.0
             imagePullPolicy: IfNotPresent
             command: ['sh', '-c', 'if [ -f "/home/jovyan/.ssh/id_ed25519" ]; then chown 1000:100 /home/jovyan/.ssh/id_ed25519 /home/jovyan/.ssh/id_ed25519.pub /home/jovyan/.ssh/known_hosts; fi']
             volumeMounts:
@@ -1104,13 +1106,19 @@ prePuller:
       name:
       annotations: {}
   continuous:
-    enabled: false
+    enabled: true
     serviceAccount:
       create: true
       name:
       annotations: {}
   pullProfileListImages: true
-  extraImages: {}
+  extraImages:
+    path-shim:
+      name: nginxinc/nginx-unprivileged
+      tag: 1.27-alpine
+    working-dir-init:
+      name: busybox
+      tag: 1.38.0
   pause:
     containerSecurityContext:
       runAsNonRoot: true

@@ -978,8 +978,8 @@ class DeploymentManager:
         # Data analysis platform
         if 'secrets_data_analysis_platform' not in self.state.config:
             secrets_config['data_analysis_platform'] = safe_select(
-                "Select data analysis platform:",
-                ['superset', 'lightdash', 'metabase']
+                "Select data analysis platform (none = external BI such as Looker, Power BI or ThoughtSpot):",
+                list(self.BI_CHOICES)
             )
             self.state.config['secrets_data_analysis_platform'] = secrets_config['data_analysis_platform']
         else:
@@ -989,7 +989,7 @@ class DeploymentManager:
         if 'secrets_data_warehouse_platform' not in self.state.config:
             secrets_config['data_warehouse_platform'] = safe_select(
                 "Select data warehouse platform:",
-                ['bigquery', 'snowflake', 'redshift']
+                ['bigquery', 'snowflake', 'redshift', 'motherduck']
             )
             self.state.config['secrets_data_warehouse_platform'] = secrets_config['data_warehouse_platform']
         else:
@@ -1222,6 +1222,10 @@ class DeploymentManager:
                 else:
                     secrets_config['data_platform_sa_json'] = self.state.config['secrets_data_platform_sa_json']
                     secrets_config['data_analysis_sa_json'] = self.state.config['secrets_data_analysis_sa_json']
+            elif secrets_config['data_warehouse_platform'] == 'motherduck':
+                click.echo("ℹ️ AWS credentials not required (MotherDuck uses a token)")
+                secrets_config['data_platform_sa_json'] = ""
+                secrets_config['data_analysis_sa_json'] = ""
             else:
                 # Unknown data warehouse
                 click.echo(f"⚠️ Unknown data warehouse: {secrets_config['data_warehouse_platform']}")
@@ -2290,7 +2294,15 @@ class DeploymentManager:
         """Answers for install-only secrets: config file first, then the fresh-install prompts."""
         answers = {}
         interactive = not getattr(self, 'non_interactive', False)
+        warehouse = self.state.config.get('secrets_data_warehouse_platform')
+        other_warehouse_keys = {
+            name
+            for platform, fields in self.WAREHOUSE_CONNECTION_FIELDS.items() if platform != warehouse
+            for name, *_ in fields
+        } if warehouse else set()
         for key in keys:
+            if key in other_warehouse_keys:
+                continue
             state_key = f"secrets_{key}"
             value = self.state.config.get(state_key)
             if not value and interactive:
@@ -2643,6 +2655,8 @@ class DeploymentManager:
                 if reason:
                     click.echo(f"\n⛔ {service_name} not deployed: {reason}")
                     failed_services.add(service_file)
+                    self.state.mark_service_failed("infrastructure_services", service_file, reason)
+                    self.state.save_state()
                     failed_count += 1
                     continue
 
@@ -2669,6 +2683,9 @@ class DeploymentManager:
                 else:
                     click.echo(f"\n   🔧 Deploying {service_name}...")
                 
+                self.state.mark_service_started("infrastructure_services", service_file)
+                self.state.save_state()
+
                 # Get service configuration
                 if service_file not in services_config:
                     click.echo(f"⚠️ Configuration not found for {service_name}")
@@ -2763,16 +2780,22 @@ class DeploymentManager:
                     else:
                         click.echo(f"❌ {service_name} deployment failed")
                         failed_services.add(service_file)
+                        self.state.mark_service_failed("infrastructure_services", service_file, "deployment failed")
+                        self.state.save_state()
                         failed_count += 1
 
                 except GateError as e:
                     click.echo(f"❌ {service_name} is not ready: {e}")
                     failed_services.add(service_file)
+                    self.state.mark_service_failed("infrastructure_services", service_file, str(e))
+                    self.state.save_state()
                     failed_count += 1
                     continue
                 except Exception as e:
                     click.echo(f"❌ Error deploying {service_name}: {str(e)}")
                     failed_services.add(service_file)
+                    self.state.mark_service_failed("infrastructure_services", service_file, str(e))
+                    self.state.save_state()
                     failed_count += 1
                     continue
 
@@ -2896,10 +2919,14 @@ class DeploymentManager:
             ('redshift_user', "Enter Redshift user:", "", False),
             ('redshift_password', "Enter Redshift password (input hidden):", "", True),
         ),
+        'motherduck': (
+            ('motherduck_database', "Enter MotherDuck database:", "", False),
+            ('motherduck_token', "Enter MotherDuck token (input hidden):", "", True),
+        ),
     }
 
     def _collect_warehouse_connection(self, secrets_config: dict) -> None:
-        """Connection settings for a Snowflake or Redshift warehouse. BigQuery is collected with the GCP settings."""
+        """Connection settings for a Snowflake, Redshift or MotherDuck warehouse. BigQuery is collected with the GCP settings."""
         fields = self.WAREHOUSE_CONNECTION_FIELDS.get(secrets_config.get('data_warehouse_platform'), ())
         for key, prompt, default, hidden in fields:
             state_key = f"secrets_{key}"
@@ -3121,6 +3148,12 @@ class DeploymentManager:
             ]
             if not self.state.config.get('streaming_enabled'):
                 services_to_deploy = [s for s in services_to_deploy if s[1] != "4.5_data_streaming"]
+            if not self._bi_enabled():
+                services_to_deploy = [s for s in services_to_deploy if s[1] != "8.0_data_analysis"]
+                click.echo("ℹ️ Data analysis platform is 'none': skipping the BI tool (use your external BI)")
+                if self.state.is_service_deployed("data_services", "8.0_data_analysis"):
+                    click.echo("   A BI tool from an earlier install is still running and is left in place. "
+                               "To remove it: helm uninstall data-analysis-hub -n data-analysis")
             
             click.echo("🚀 Deploying data services...")
             
@@ -3170,6 +3203,8 @@ class DeploymentManager:
                 if reason:
                     click.echo(f"⛔ {service_name} not deployed: {reason}")
                     failed_services.add(service_file)
+                    self.state.mark_service_failed("data_services", service_file, reason)
+                    self.state.save_state()
                     failed_count += 1
                     continue
 
@@ -3193,6 +3228,9 @@ class DeploymentManager:
                 else:
                     click.echo(f"🔧 Deploying {service_name}...")
                 
+                self.state.mark_service_started("data_services", service_file)
+                self.state.save_state()
+
                 # Get service configuration
                 if service_file not in services_config:
                     click.echo(f"⚠️ Configuration not found for {service_name}")
@@ -3291,16 +3329,22 @@ class DeploymentManager:
                     else:
                         click.echo(f"❌ {service_name} deployment failed")
                         failed_services.add(service_file)
+                        self.state.mark_service_failed("data_services", service_file, "deployment failed")
+                        self.state.save_state()
                         failed_count += 1
 
                 except GateError as e:
                     click.echo(f"❌ {service_name} is not ready: {e}")
                     failed_services.add(service_file)
+                    self.state.mark_service_failed("data_services", service_file, str(e))
+                    self.state.save_state()
                     failed_count += 1
                     continue
                 except Exception as e:
                     click.echo(f"❌ Error deploying {service_name}: {str(e)}")
                     failed_services.add(service_file)
+                    self.state.mark_service_failed("data_services", service_file, str(e))
+                    self.state.save_state()
                     failed_count += 1
                     continue
             
@@ -3628,7 +3672,7 @@ class DeploymentManager:
                 git_access_token=finalization_config['git_access_token'],
                 dry_run=self.dry_run,
                 state_file=getattr(self.state, 'path', None),
-                bi_tool=self.state.config.get('data_bi_system') or self.state.config.get('secrets_data_analysis_platform'),
+                bi_tool=self._bi_platform() or None,
             )
 
             argo_token = self._fetch_argo_workflow_sa_token() or ""
@@ -3767,7 +3811,7 @@ class DeploymentManager:
                 try:
                     mark_phase_used(customer, phase_flag)
                     if phase_flag == "deployment_finalized":
-                        removed = cleanup_customer_secrets(customer)
+                        removed = cleanup_customer_secrets(customer, everything=True)
                         for p in removed:
                             click.echo(f"🧹 cleaned secrets file: {p}")
                 except Exception as exc:
@@ -3928,7 +3972,8 @@ class DeploymentManager:
             group, service_file = "infrastructure_services", self._INFRA_RELEASES.get(name)
             if not service_file:
                 group, service_file = "data_services", self._data_release_service(name)
-            if not service_file or self.state.is_service_deployed(group, service_file):
+            if (not service_file or self.state.is_service_deployed(group, service_file)
+                    or self.state.is_service_failed(group, service_file)):
                 continue
             self.state.mark_service_deployed(group, service_file, {
                 "deployment_result": f"Reconciled from existing cluster release {rel.get('namespace')}/{rel.get('name')}",
@@ -4151,7 +4196,7 @@ class DeploymentManager:
             else:
                 data_config['data_replication_default_destination_type'] = safe_select(
                     "Select default data replication destination:",
-                    ['bigquery', 'snowflake', 'redshift']
+                    ['bigquery', 'snowflake', 'redshift', 'motherduck']
                 )
                 self.state.config['data_replication_destination_type'] = data_config['data_replication_default_destination_type']
         else:
@@ -4166,8 +4211,8 @@ class DeploymentManager:
                 click.echo(f"✅ Using BI system from secrets: {data_config['bi_system']}")
             else:
                 data_config['bi_system'] = safe_select(
-                    "Select BI system for data analysis:",
-                    ['superset', 'lightdash', 'metabase']
+                    "Select BI system for data analysis (none = external BI):",
+                    list(self.BI_CHOICES)
                 )
                 self.state.config['data_bi_system'] = data_config['bi_system']
         else:
@@ -4252,6 +4297,21 @@ class DeploymentManager:
             return {}
         
         return data_config
+
+    BI_CHOICES = ('superset', 'lightdash', 'metabase', 'none')
+
+    def _bi_platform(self) -> str:
+        """BI tool of this install. data_services.bi_system overrides secrets.data_analysis_platform."""
+        chosen = (self.state.config.get('data_bi_system') or '').strip().lower()
+        secrets = (self.state.config.get('secrets_data_analysis_platform') or '').strip().lower()
+        if chosen and secrets and chosen != secrets and not getattr(self, '_bi_mismatch_reported', False):
+            self._bi_mismatch_reported = True
+            click.echo(f"⚠️ data_services.bi_system is '{chosen}' but secrets.data_analysis_platform is '{secrets}'; "
+                       f"using '{chosen}'. Set both to the same value.")
+        return chosen or secrets
+
+    def _bi_enabled(self) -> bool:
+        return self._bi_platform() != 'none'
 
     FINOPS_KEYS = (
         'finops_enabled',
@@ -4441,6 +4501,8 @@ class DeploymentManager:
         if service_file == "12.0_control_plane":
             params['dwh_type'] = self.state.config.get('data_replication_destination_type') or 'bigquery'
             params['streaming_enabled'] = bool(self.state.config.get('streaming_enabled'))
+            params['analysis_enabled'] = self._bi_enabled()
+            params['dwh_database'] = self.state.config.get('secrets_motherduck_database') or '' if params['dwh_type'] == 'motherduck' else ''
             params['bq_region'] = self.state.config.get('secrets_bigquery_region') or self.state.config.get('project_region')
             params['finops'] = {key: data_config.get(key, self.state.config.get(key)) for key in self.FINOPS_KEYS}
             params['finops']['dbt_sa_email'] = self._finops_dbt_sa_email()
@@ -4506,7 +4568,7 @@ class DeploymentManager:
             image_versions = service_config.get('image_versions', {})
             params['code_server_image'] = image_versions.get(
                 'code_server_image',
-                'docker.io/m7xlab/fast2dev-modeling-code-server:v4.145.2-1.0.0'
+                'docker.io/m7xlab/fast2dev-modeling-code-server:v4.150.0-1.0.0'
             )
             params['jupyterlab_image'] = image_versions.get(
                 'jupyterlab_image',
@@ -4516,14 +4578,18 @@ class DeploymentManager:
             params['airflow_mcp_enabled'] = self.state.is_service_deployed("data_services", "5.0_data_orchestration")
             params['mcp_hub_enabled'] = True
             params['git_provider'] = self.state.config.get('secrets_git_provider', '')
+            params['dwh_type'] = data_config.get('data_replication_default_destination_type') or self.state.config.get('secrets_data_warehouse_platform', '')
         
         if service_file == "8.0_data_analysis":
             params['bi_system'] = data_config.get('bi_system', 'superset')
+            params['dwh_type'] = self.state.config.get('secrets_data_warehouse_platform', '')
         
         if service_file == "7.0_data_governance":
             params['opensearch_chart_version'] = service_config.get('opensearch_chart_version', '3.10.0')
             params['opensearch_app_version'] = service_config.get('opensearch_app_version', '3.10.0')
             params['vault_secrets'] = data_config.get('vault_secrets', '')
+            params['data_replication_default_destination_type'] = data_config.get('data_replication_default_destination_type') or self.state.config.get('secrets_data_warehouse_platform', '')
+            params['bi_system'] = data_config.get('bi_system') or self.state.config.get('data_bi_system', '')
             # Add prerequest chart version for data governance
             if 'prerequest_chart_version' in service_config:
                 params['prerequest_chart_version'] = service_config['prerequest_chart_version']
@@ -4535,6 +4601,8 @@ class DeploymentManager:
         if service_file in ("5.0_data_orchestration", "3.0_data_cicd_workflows"):
             if 'app_version' in service_config:
                 params['app_version'] = service_config['app_version']
+        if service_file in ("3.0_data_cicd_workflows", "13.0_data_mcp_hub"):
+            params['bi_enabled'] = self._bi_enabled()
         
         # Remove skip_metadata from params as it's not a constructor parameter
         # It's handled by the metadata collector
@@ -4972,6 +5040,9 @@ def deploy_environment(config: str | None, interactive: bool | None, phase: int 
                 # or a clean retry, they pick this. Secrets are NOT
                 # preserved.
                 click.echo("🗑️ Starting fresh deployment (state cleaned)")
+                if state.config.get("customer"):
+                    for p in cleanup_customer_secrets(state.config["customer"], everything=True):
+                        click.echo(f"🧹 cleaned secrets file: {p}")
                 # Reset every field. The wizard will re-populate them as
                 # the run proceeds (customer, cloud, DNS, cert, IPs,
                 # deployment_mode, kubeconfig_path, etc.). No stale data.
